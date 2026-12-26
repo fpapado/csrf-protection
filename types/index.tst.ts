@@ -38,6 +38,7 @@ async function run () {
   })
 
   fastify.addHook('onRequest', fastify.csrfProtection)
+  fastify.addHook('onRequest', fastify.crossOriginProtection)
 }
 run()
 
@@ -101,3 +102,10 @@ fastify.register(FastifyCsrfProtection, {
   sessionPlugin: '@fastify/secure-session'
 })
 fastify.register(FastifyCsrfProtection, { logLevel: 'info' })
+fastify.register(FastifyCsrfProtection, {
+  trustedOrigins: ['https://example.com']
+})
+
+expect(fastify.register).type.not.toBeCallableWith(FastifyCsrfProtection, {
+  trustedOrigins: 'https://example.com'
+})

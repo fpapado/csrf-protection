@@ -7,6 +7,11 @@ import { CookieSerializeOptions as FastifyCookieSerializeOptions } from '@fastif
 declare module 'fastify' {
   interface FastifyInstance {
     csrfProtection(req: FastifyRequest, reply: FastifyReply, done: () => void): void;
+    /**
+     * Refuse unsafe cross-origin browser requests, based on the `Sec-Fetch-Site` and `Origin` headers.
+     * Does not need a token, a cookie or a session.
+     */
+    crossOriginProtection(req: FastifyRequest, reply: FastifyReply, done: () => void): void;
   }
 
   interface FastifyReply {
@@ -34,6 +39,10 @@ declare namespace fastifyCsrfProtection {
     sessionKey?: string;
     getUserInfo?: (req: FastifyRequest) => string;
     getToken?: GetTokenFn;
+    /**
+     * Other origins that `crossOriginProtection` lets through, such as `https://example.com`
+     */
+    trustedOrigins?: string[];
   }
 
   type RequiredCSRFHmac = Omit<CSRFOptions, 'hmacKey' | 'userInfo'> &

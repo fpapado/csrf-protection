@@ -135,6 +135,22 @@ fastify.route({
 })
 ```
 
+### Use without tokens
+
+Browsers say where a request comes from in the [`Sec-Fetch-Site`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site) header, which web pages cannot change.
+`fastify.crossOriginProtection` uses it to refuse cross-origin requests, so it does not need a token, a cookie, or a session plugin.
+
+```js
+fastify.register(require('@fastify/csrf-protection'))
+
+fastify.after(() => {
+  // protect all routes registered after this
+  fastify.addHook('onRequest', fastify.crossOriginProtection)
+})
+```
+
+See [`fastify.crossOriginProtection`](#fastifycrossoriginprotectionrequest-reply-next) for what it does and does not cover.
+
 ### Securing the secret
 
 The `secret` shown in the code above is strictly just an example. In all cases, you would need to make sure that the `secret` is:
@@ -159,7 +175,8 @@ Apart from these safeguards, it is extremely important to [use HTTPS for your we
 | `getUserInfo` |  A sync function to get a string of user-specific information to prevent cookie tossing.     |
 | `sessionPlugin` |  The session plugin that you are using (if applicable).     |
 | `csrfOpts` |  The csrf options. See [@fastify/csrf](https://github.com/fastify/csrf).     |
-| `logLevel` | The log level for `fastify.csrfProtection` errors.     |
+| `logLevel` | The log level for `fastify.csrfProtection` and `fastify.crossOriginProtection` errors.     |
+| `trustedOrigins` | An array of other origins that `fastify.crossOriginProtection` lets through, such as `['https://example.com']`. They must match the `Origin` header exactly. Default `[]`.     |
 
 ### `reply.generateCsrf([opts])`
 
@@ -223,6 +240,24 @@ fastify.register(require('@fastify/csrf-protection'),
   { getToken: (req) => req.headers['csrf-token'] }
 )
 ```
+
+### `fastify.crossOriginProtection(request, reply, next)`
+
+A hook that refuses cross-origin browser requests with a `403` and the code `FST_CSRF_CROSS_ORIGIN_REQUEST`.
+It only reads headers, so it can always be an `onRequest` hook.
+It follows [the same steps](https://words.filippo.io/csrf/) as [`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection) in Go:
+
+1. Allow `GET`, `HEAD`, and `OPTIONS` requests.
+2. Allow requests whose `Origin` is in `trustedOrigins`.
+3. If there is a `Sec-Fetch-Site` header, allow `same-origin` and `none` (started by the user), and refuse everything else. This includes `same-site`, such as a request from another subdomain.
+4. If there is no `Origin` header either, allow the request. It does not come from a modern browser.
+5. Otherwise, allow the request only if the host in `Origin` is the same as `request.host`.
+
+Before you rely on it, make sure that:
+
+- `GET`, `HEAD`, and `OPTIONS` routes do not change state. WebSocket handshakes are `GET` requests, so they are not protected either.
+- The application is served over HTTPS, ideally with [HSTS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security). Browsers do not send `Sec-Fetch-Site` over plain HTTP, except to localhost. Step 5 does not compare the scheme.
+- Proxies in front of the application pass on `Sec-Fetch-Site` and `Origin`. If they change `Host`, set [`trustProxy`](https://fastify.dev/docs/latest/Reference/Server/#trustproxy) so that `request.host` comes from `X-Forwarded-Host`, or add your own origin to `trustedOrigins`.
 
 ## License
 

@@ -7,6 +7,7 @@ const createError = require('@fastify/error')
 
 const MissingCSRFSecretError = createError('FST_CSRF_MISSING_SECRET', 'Missing csrf secret', 403)
 const InvalidCSRFTokenError = createError('FST_CSRF_INVALID_TOKEN', 'Invalid csrf token', 403)
+const CrossOriginRequestError = createError('FST_CSRF_CROSS_ORIGIN_REQUEST', 'Cross-origin request refused', 403)
 
 const defaultOptions = {
   cookieKey: '_csrf',
@@ -15,7 +16,8 @@ const defaultOptions = {
   getToken: getTokenDefault,
   getUserInfo: getUserInfoDefault,
   sessionPlugin: '@fastify/cookie',
-  logLevel: 'warn'
+  logLevel: 'warn',
+  trustedOrigins: []
 }
 
 async function fastifyCsrfProtection (fastify, opts) {
@@ -26,7 +28,8 @@ async function fastifyCsrfProtection (fastify, opts) {
     getToken,
     getUserInfo,
     sessionPlugin,
-    logLevel
+    logLevel,
+    trustedOrigins
   } = Object.assign({}, defaultOptions, opts)
 
   const csrfOpts = opts?.csrfOpts ? opts.csrfOpts : {}
@@ -37,6 +40,10 @@ async function fastifyCsrfProtection (fastify, opts) {
   assert(typeof getUserInfo === 'function', 'getUserInfo should be a function')
   assert(typeof cookieOpts === 'object', 'cookieOpts should be a object')
   assert(typeof logLevel === 'string', 'logLevel should be a string')
+  assert(
+    Array.isArray(trustedOrigins) && trustedOrigins.every(isOrigin),
+    "trustedOrigins should be an array of origins, such as 'https://example.com'"
+  )
   assert(
     ['@fastify/cookie', '@fastify/session', '@fastify/secure-session'].includes(sessionPlugin),
     "sessionPlugin should be one of the following: '@fastify/cookie', '@fastify/session', '@fastify/secure-session'"
@@ -63,6 +70,9 @@ async function fastifyCsrfProtection (fastify, opts) {
   }
 
   fastify.decorate('csrfProtection', csrfProtection)
+
+  const trusted = new Set(trustedOrigins)
+  fastify.decorate('crossOriginProtection', crossOriginProtection)
 
   let getSecret
 
@@ -125,6 +135,47 @@ async function fastifyCsrfProtection (fastify, opts) {
     }
     next()
   }
+
+  function crossOriginProtection (req, reply, next) {
+    if (!isSafeMethod(req.method) && !isSameOrigin(req) && !trusted.has(req.headers.origin)) {
+      req.log[logLevel]('Cross-origin request refused')
+      return reply.send(new CrossOriginRequestError())
+    }
+    next()
+  }
+}
+
+function isSafeMethod (method) {
+  return method === 'GET' || method === 'HEAD' || method === 'OPTIONS'
+}
+
+// The same algorithm as Go's http.CrossOriginProtection, see https://words.filippo.io/csrf/
+function isSameOrigin (req) {
+  const site = req.headers['sec-fetch-site']
+  if (site) {
+    // 'none' is a request that the user started, for example from a bookmark
+    return site === 'same-origin' || site === 'none'
+  }
+
+  const origin = req.headers.origin
+  if (!origin) {
+    // Not a browser, so there are no ambient credentials to abuse
+    return true
+  }
+
+  // A browser that predates Sec-Fetch-Site, or an origin that is not potentially trustworthy (plain HTTP).
+  // The scheme is not compared, because it is often unknown behind a proxy.
+  const schemeEnd = origin.indexOf('://')
+  return schemeEnd !== -1 && origin.slice(schemeEnd + 3) === req.host
+}
+
+// Origins are compared as strings, so anything that a browser would not send verbatim is a mistake
+function isOrigin (value) {
+  if (typeof value !== 'string' || !URL.canParse(value)) {
+    return false
+  }
+  const { protocol, host } = new URL(value)
+  return host !== '' && `${protocol}//${host}` === value
 }
 
 function getTokenDefault (req) {
