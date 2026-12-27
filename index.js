@@ -7,7 +7,7 @@ const createError = require('@fastify/error')
 
 const MissingCSRFSecretError = createError('FST_CSRF_MISSING_SECRET', 'Missing csrf secret', 403)
 const InvalidCSRFTokenError = createError('FST_CSRF_INVALID_TOKEN', 'Invalid csrf token', 403)
-const CrossOriginRequestError = createError('FST_CSRF_CROSS_ORIGIN_REQUEST', 'Cross-origin request refused', 403)
+const CrossOriginRequestError = createError('FST_CSRF_CROSS_ORIGIN_REQUEST', '%s', 403)
 
 const defaultOptions = {
   cookieKey: '_csrf',
@@ -136,37 +136,43 @@ async function fastifyCsrfProtection (fastify, opts) {
     next()
   }
 
+  // Follows CrossOriginProtection.Check in Go: https://github.com/golang/go/blob/go1.25.0/src/net/http/csrf.go
   function crossOriginProtection (req, reply, next) {
-    if (!isSafeMethod(req.method) && !isSameOrigin(req) && !trusted.has(req.headers.origin)) {
-      req.log[logLevel]('Cross-origin request refused')
-      return reply.send(new CrossOriginRequestError())
+    const problem = findCrossOriginProblem(req)
+    if (problem && !trusted.has(req.headers.origin)) {
+      req.log[logLevel](problem)
+      return reply.send(new CrossOriginRequestError(problem))
     }
     next()
   }
 }
 
-function isSafeMethod (method) {
-  return method === 'GET' || method === 'HEAD' || method === 'OPTIONS'
-}
+function findCrossOriginProblem ({ method, headers, host }) {
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    // Safe methods are always allowed
+    return
+  }
 
-// The same algorithm as Go's http.CrossOriginProtection, see https://words.filippo.io/csrf/
-function isSameOrigin (req) {
-  const site = req.headers['sec-fetch-site']
+  const site = headers['sec-fetch-site']
   if (site) {
     // 'none' is a request that the user started, for example from a bookmark
     return site === 'same-origin' || site === 'none'
+      ? undefined
+      : 'Cross-origin request detected from Sec-Fetch-Site header'
   }
 
-  const origin = req.headers.origin
+  const origin = headers.origin
   if (!origin) {
-    // Not a browser, so there are no ambient credentials to abuse
-    return true
+    // Either the request is same-origin or not a browser request
+    return
   }
 
-  // A browser that predates Sec-Fetch-Site, or an origin that is not potentially trustworthy (plain HTTP).
-  // The scheme is not compared, because it is often unknown behind a proxy.
+  // Host does not include the scheme, so an HTTP to HTTPS request is not detected here. This fails open, because all
+  // browsers since 2023 send Sec-Fetch-Site. HTTP Strict Transport Security (HSTS) mitigates it.
   const schemeEnd = origin.indexOf('://')
-  return schemeEnd !== -1 && origin.slice(schemeEnd + 3) === req.host
+  if (schemeEnd === -1 || !host || origin.slice(schemeEnd + 3) !== host) {
+    return 'Cross-origin request detected, and/or browser is out of date: Sec-Fetch-Site is missing, and Origin does not match Host'
+  }
 }
 
 // Origins are compared as strings, so anything that a browser would not send verbatim is a mistake

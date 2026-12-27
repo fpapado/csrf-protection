@@ -245,13 +245,15 @@ fastify.register(require('@fastify/csrf-protection'),
 
 A hook that refuses cross-origin browser requests with a `403` and the code `FST_CSRF_CROSS_ORIGIN_REQUEST`.
 It only reads headers, so it can always be an `onRequest` hook.
-It follows [the same steps](https://words.filippo.io/csrf/) as [`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection) in Go:
+It follows [the same algorithm](https://words.filippo.io/csrf/) as [`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection) in Go:
 
 1. Allow `GET`, `HEAD`, and `OPTIONS` requests.
 2. Allow requests whose `Origin` is in `trustedOrigins`.
 3. If there is a `Sec-Fetch-Site` header, allow `same-origin` and `none` (started by the user), and refuse everything else. This includes `same-site`, such as a request from another subdomain.
-4. If there is no `Origin` header either, allow the request. It does not come from a modern browser.
+4. If there is no `Origin` header either, allow the request. It is either same-origin or not from a browser.
 5. Otherwise, allow the request only if the host in `Origin` is the same as `request.host`.
+
+To leave out a route, do not add the hook to it. To change the response, use [`setErrorHandler`](https://fastify.dev/docs/latest/Reference/Server/#seterrorhandler).
 
 Before you rely on it, make sure that:
 
